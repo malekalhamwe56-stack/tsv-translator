@@ -138,8 +138,11 @@ final class Runner {
             }
             guard let item = take() else { return }
             do {
-                let (text, truncated) = try await claude.reply(Data(item.body.utf8), retries: 0)
-                apply(text, truncated: truncated, item: item)
+                let seen = Seen()
+                _ = try await claude.stream(Data(item.body.utf8)) { line in
+                    Runner.shared.apply(line, item: item, seen: seen)
+                }
+                flush()
                 fails = 0
                 limited = 0
                 streak += 1
@@ -172,36 +175,42 @@ final class Runner {
         }
     }
 
-    private func apply(_ text: String, truncated: Bool, item: Item) {
-        guard let config else { return }
-        var lines = text.split(whereSeparator: \.isNewline)
-        if truncated, !lines.isEmpty { lines.removeLast() }
-        var stored: [[Any]] = []
-        var shown: [[String]] = []
-        var seen = Set<Int>()
-        for line in lines {
-            guard let bar = line.firstIndex(of: "|"),
-                  let n = Int(line[..<bar].trimmingCharacters(in: .whitespaces)),
-                  n >= 1, n <= item.srcs.count, !seen.contains(n) else { continue }
-            let raw = line[line.index(after: bar)...]
-                .trimmingCharacters(in: .whitespaces)
-                .replacingOccurrences(of: "\t", with: " ")
-            guard !raw.isEmpty, let ar = Runner.unmask(raw, item.codes[n - 1]) else { continue }
-            seen.insert(n)
-            stored.append([config.scope + item.srcs[n - 1], ar])
-            shown.append([item.srcs[n - 1], ar])
-        }
-        guard !shown.isEmpty else { return }
-        store.put(stored)
-        done += shown.count
+    private final class Seen { var numbers = Set<Int>() }
+    private var pendingStore: [[Any]] = []
+    private var pendingShown: [[String]] = []
+    private var lastFlush = Date()
+
+    /// One line of an answer, "NUMBER|translation", stored as soon as it arrives.
+    private func apply(_ line: String, item: Item, seen: Seen) {
+        guard let config, let bar = line.firstIndex(of: "|"),
+              let n = Int(line[..<bar].trimmingCharacters(in: .whitespaces)),
+              n >= 1, n <= item.srcs.count, !seen.numbers.contains(n) else { return }
+        let raw = line[line.index(after: bar)...]
+            .trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: "\t", with: " ")
+        guard !raw.isEmpty, let ar = Runner.unmask(raw, item.codes[n - 1]) else { return }
+        seen.numbers.insert(n)
+        pendingStore.append([config.scope + item.srcs[n - 1], ar])
+        pendingShown.append([item.srcs[n - 1], ar])
+        done += 1
         generation += 1
-        dirty = true
-        post(["state": "running", "pairs": shown])
         updateContinued()
+        if pendingStore.count >= 20 || Date().timeIntervalSince(lastFlush) > 0.7 { flush() }
+    }
+
+    private func flush() {
+        lastFlush = Date()
+        guard !pendingStore.isEmpty else { return }
+        store.put(pendingStore)
+        dirty = true
+        post(["state": "running", "pairs": pendingShown])
+        pendingStore = []
+        pendingShown = []
         if Date().timeIntervalSince(lastExport) > 180 { save() }
     }
 
     private func finish() {
+        flush()
         running = false
         workers = []
         items = []
@@ -215,6 +224,7 @@ final class Runner {
     // MARK: - Saving the file
 
     func save() {
+        flush()
         guard !exporting, dirty, let config else {
             if !running && !exporting { endBackground() }
             return
@@ -287,10 +297,10 @@ final class Runner {
                 Runner.shared.updateContinued()
             }
         }
-        guard ok else { return }
+        guard ok else { post(["note": "bg_failed"]); return }
         let request = BGContinuedProcessingTaskRequest(identifier: id, title: "ترجمة الملف", subtitle: "عم يبلّش…")
         request.strategy = .fail
-        try? BGTaskScheduler.shared.submit(request)
+        do { try BGTaskScheduler.shared.submit(request) } catch { post(["note": "bg_failed"]) }
     }
 
     private func continuedExpired() {

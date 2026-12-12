@@ -68,6 +68,68 @@ struct Claude {
         return ["text": text, "truncated": truncated]
     }
 
+    /// Streams the answer and hands over each finished line as it arrives.
+    /// Returns true when the answer was cut off by the length limit.
+    func stream(_ body: Data, onLine: @escaping @MainActor (String) -> Void) async throws -> Bool {
+        guard let key = Keychain.read() else { throw ClaudeError(code: "no_key", message: "") }
+        guard var params = try JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+            throw ClaudeError(code: "bad_request", message: "body")
+        }
+        params["stream"] = true
+        var request = URLRequest(url: URL(string: base + "messages")!)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONSerialization.data(withJSONObject: params)
+        request.setValue(key, forHTTPHeaderField: "x-api-key")
+        request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
+        request.setValue("application/json", forHTTPHeaderField: "content-type")
+        let (bytes, response) = try await session.bytes(for: request)
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode ?? 0
+        if status != 200 {
+            var data = Data()
+            for try await byte in bytes { data.append(byte) }
+            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let message = (json?["error"] as? [String: Any])?["message"] as? String ?? "HTTP \(status)"
+            let code: String
+            if status == 401 || status == 403 { code = "not_granted" }
+            else if status == 429 || status == 529 { code = "rate_limited" }
+            else if message.contains("credit balance") { code = "billing" }
+            else { code = "upstream_error" }
+            throw ClaudeError(code: code, message: message,
+                              retryAfter: Double(http?.value(forHTTPHeaderField: "retry-after") ?? ""))
+        }
+        var buffer = ""
+        var stop: String?
+        for try await line in bytes.lines {
+            guard line.hasPrefix("data:"),
+                  let event = try? JSONSerialization.jsonObject(with: Data(line.dropFirst(5).utf8)) as? [String: Any]
+            else { continue }
+            switch event["type"] as? String {
+            case "content_block_delta":
+                guard let delta = event["delta"] as? [String: Any], delta["type"] as? String == "text_delta",
+                      let text = delta["text"] as? String else { continue }
+                buffer += text
+                while let newline = buffer.firstIndex(of: "\n") {
+                    let done = String(buffer[..<newline])
+                    buffer = String(buffer[buffer.index(after: newline)...])
+                    await onLine(done)
+                }
+            case "message_delta":
+                stop = (event["delta"] as? [String: Any])?["stop_reason"] as? String ?? stop
+            case "error":
+                let error = event["error"] as? [String: Any]
+                let overloaded = error?["type"] as? String == "overloaded_error"
+                throw ClaudeError(code: overloaded ? "rate_limited" : "upstream_error",
+                                  message: error?["message"] as? String ?? "stream error")
+            default:
+                continue
+            }
+        }
+        if stop == "refusal" { throw ClaudeError(code: "refused", message: "") }
+        if stop != "max_tokens" && !buffer.isEmpty { await onLine(buffer) }
+        return stop == "max_tokens"
+    }
+
     func reply(_ body: Data, retries: Int = 3) async throws -> (String, Bool) {
         let reply = try await json("messages", body: body, retries: retries)
         let stop = reply["stop_reason"] as? String
