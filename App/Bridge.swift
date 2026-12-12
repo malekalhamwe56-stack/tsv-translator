@@ -111,8 +111,6 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDeleg
         case "jobStop":
             Runner.shared.stop()
             return true
-        case "backup":
-            return try Exporter.backup(for: text("name")) ?? ""
         case "jobState":
             return Runner.shared.state()
         case "fileBegin":

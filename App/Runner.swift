@@ -389,31 +389,13 @@ enum Exporter {
         if utf16 {
             data = Data([0xFF, 0xFE]) + (String(decoding: out, as: UTF8.self).data(using: .utf16LittleEndian) ?? Data())
         }
-        let url = output(for: c.name)
-        try data.write(to: url, options: .atomic)
-        return url
-    }
-
-    static func output(for name: String) -> URL {
-        var base = (name as NSString).deletingPathExtension
+        var base = (c.name as NSString).deletingPathExtension
         if base.lowercased().hasSuffix(".tsv") { base = (base as NSString).deletingPathExtension }
         if base.hasSuffix("_ar") { base.removeLast(3) }
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        return docs.appendingPathComponent(base + "_ar.tsv")
-    }
-
-    /// Keeps a dated copy of the saved file before starting over. Returns its name.
-    static func backup(for name: String) throws -> String? {
-        let url = output(for: name)
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let stamp = DateFormatter()
-        stamp.dateFormat = "yyyy-MM-dd HH.mm"
-        stamp.locale = Locale(identifier: "en_US_POSIX")
-        let copy = url.deletingLastPathComponent()
-            .appendingPathComponent(url.deletingPathExtension().lastPathComponent + " old " + stamp.string(from: Date()) + ".tsv")
-        try? FileManager.default.removeItem(at: copy)
-        try FileManager.default.copyItem(at: url, to: copy)
-        return copy.lastPathComponent
+        let url = docs.appendingPathComponent(base + "_ar.tsv")
+        try data.write(to: url, options: .atomic)
+        return url
     }
 
     private static func translate(_ line: ArraySlice<UInt8>, index: Int, _ c: Runner.Config,
