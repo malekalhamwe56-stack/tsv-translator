@@ -40,10 +40,10 @@ final class Runner {
     private var done = 0
     private var fails = 0
     private var retry: [Item] = []
-    private var target = 8
+    private var target = 6
     private var streak = 0
     private var limited = 0
-    private static let maxWorkers = 16
+    private static let maxWorkers = 6
     private(set) var running = false
     private var stopping = false
     private var fatal: String?
@@ -83,7 +83,7 @@ final class Runner {
         done = 0
         fails = 0
         retry = []
-        target = 8
+        target = Runner.maxWorkers
         streak = 0
         limited = 0
         fatal = nil
@@ -128,7 +128,7 @@ final class Runner {
         return items[next - 1]
     }
 
-    /// Up to sixteen requests at once; fewer while the API account is being rate limited.
+    /// Up to six requests at once; fewer while the API account is being rate limited.
     private func work(_ index: Int) async {
         while !stopping, fatal == nil {
             if index >= target {
@@ -146,7 +146,7 @@ final class Runner {
                 fails = 0
                 limited = 0
                 streak += 1
-                if streak >= 4 && target < Runner.maxWorkers { target += 1; streak = 0 }
+                if streak >= 8 && target < Runner.maxWorkers { target += 1; streak = 0 }
             } catch let error as ClaudeError {
                 switch error.code {
                 case "refused": continue
@@ -155,7 +155,7 @@ final class Runner {
                     streak = 0
                     limited += 1
                     if target > 1 { target -= 1 }
-                    if limited >= 60 { fatal = "rate_limited"; return }
+                    if limited >= 30 { fatal = "rate_limited"; return }
                     post(["state": "running", "note": "limited"])
                     let wait = min(max(error.retryAfter ?? 15, 2), 60)
                     try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
