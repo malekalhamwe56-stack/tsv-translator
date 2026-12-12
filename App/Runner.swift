@@ -42,6 +42,7 @@ final class Runner {
     private var next = 0
     private var done = 0
     private var fails = 0
+    private var appleError: String?
     private var retry: [Item] = []
     private var target = 6
     private var streak = 0
@@ -101,8 +102,8 @@ final class Runner {
     func run() {
         guard !running, config != nil, !items.isEmpty else { return }
         running = true
-        beginBackground()
         if config?.mode == "apple" {
+            // Apple's translator works only while the app is open, so no background request here.
             if #available(iOS 18.0, *) {
                 AppleTranslator.shared.start()
                 post(["state": "running"])
@@ -112,6 +113,7 @@ final class Runner {
             }
             return
         }
+        beginBackground()
         workers = (0..<Runner.maxWorkers).map { index in Task { await self.work(index) } }
         let all = workers
         Task {
@@ -234,6 +236,17 @@ final class Runner {
     @available(iOS 18.0, *)
     func appleWork(_ session: TranslationSession) async {
         guard running, config?.mode == "apple" else { return }
+        appleError = nil
+        post(["note": "apple_started"])
+        do {
+            try await session.prepareTranslation()
+        } catch {
+            appleError = error.localizedDescription
+            fatal = "apple"
+            finish()
+            return
+        }
+        var badBatches = 0
         while !stopping, fatal == nil, let item = take() {
             guard let texts = item.texts else { continue }
             var requests: [TranslationSession.Request] = []
@@ -248,9 +261,24 @@ final class Runner {
             }
             do {
                 var out: [String: String] = [:]
-                for response in try await session.translations(from: requests) {
-                    if let id = response.clientIdentifier { out[id] = response.targetText }
+                do {
+                    for response in try await session.translations(from: requests) {
+                        if let id = response.clientIdentifier { out[id] = response.targetText }
+                    }
+                } catch where !stopping && UIApplication.shared.applicationState == .active {
+                    // One bad piece can fail the whole group: try them one by one.
+                    for request in requests {
+                        guard !stopping, let id = request.clientIdentifier else { continue }
+                        if let one = try? await session.translate(request.sourceText) { out[id] = one.targetText }
+                    }
+                    if out.isEmpty {
+                        appleError = error.localizedDescription
+                        badBatches += 1
+                        if badBatches >= 3 { fatal = "apple" }
+                        continue
+                    }
                 }
+                badBatches = 0
                 for (k, parts) in plans.enumerated() {
                     var result = ""
                     var complete = true
@@ -275,6 +303,7 @@ final class Runner {
                     }
                     continue
                 }
+                appleError = error.localizedDescription
                 fatal = "apple"
             }
         }
@@ -308,6 +337,7 @@ final class Runner {
         endContinued(success: fatal == nil && !stopping)
         var message: [String: Any] = ["state": stopping ? "stopped" : (fatal == nil ? "done" : "error")]
         if let fatal { message["code"] = fatal }
+        if fatal == "apple", let appleError { message["detail"] = appleError }
         post(message)
         save()
     }

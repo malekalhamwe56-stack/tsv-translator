@@ -82,13 +82,14 @@ document.addEventListener('DOMContentLoaded',()=>{
       for(const it of S.view.slice(S.page*PER,(S.page+1)*PER))if(S.tr.has(it.src))updateRow(it);
       recount();
     }
+    if(m.note==='apple_started')setStatus('مترجم Apple بلّش… إذا طلب تنزيل لغة، وافق.');
     if(m.note==='apple_wait')setStatus('مترجم Apple بيشتغل والتطبيق مفتوح بس. ارجع عالتطبيق وبيكمّل لحاله.');
     if(m.note==='bg_failed')setStatus('iOS ما سمح بالترجمة بالخلفية هالمرة. خلي التطبيق مفتوح، أو استعمل «ترجمة الملف كله بالخلفية».');
     if(m.saved)$('savemsg').textContent=`انحفظ تلقائياً: ${m.saved} (بتطبيق «الملفات» ← «على الـ iPhone» ← «مترجم TSV»)`;
     if(m.state==='running'){busy(true);call({op:'jobState'}).then(s=>setStatus(`عم يترجم… ${s.done.toLocaleString('en')} من ${s.total.toLocaleString('en')}. فيك تطلع من التطبيق، بيكمّل.`+($('quality').value==='apple'?' (مترجم Apple بيوقف إذا طلعت، وبيكمّل لما ترجع)':'')+(m.note==='limited'?' (حساب الـ API عم يحدّ السرعة، عم يستنى ويكمّل لحاله)':'')))}
     else if(m.state){
       busy(false);
-      call({op:'jobState'}).then(s=>setStatus(m.code?(STOP[m.code]||'صار خطأ.'):m.state==='stopped'?`وقّفت. انترجم ${s.done} وانحفظ.`:`خلصت الدفعة: ${s.done.toLocaleString('en')} جملة، وانحفظ الملف.`));
+      call({op:'jobState'}).then(s=>setStatus(m.code?(STOP[m.code]||'صار خطأ.')+(m.detail?` (السبب: ${m.detail})`:''):m.state==='stopped'?`وقّفت. انترجم ${s.done} وانحفظ.`:`خلصت الدفعة: ${s.done.toLocaleString('en')} جملة، وانحفظ الملف.`));
     }
   };
   const nativeRun=async()=>{
