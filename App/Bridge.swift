@@ -13,7 +13,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDeleg
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage,
-                               replyHandler: @escaping (Any?, String?) -> Void) {
+                               replyHandler: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
         guard let body = message.body as? [String: Any], let op = body["op"] as? String else {
             replyHandler(nil, "bad_request|")
             return
@@ -67,7 +67,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDeleg
             let total = counts.values.reduce(0, +)
             return ["status": reply["processing_status"] as? String ?? "",
                     "done": total - (counts["processing"] ?? 0),
-                    "total": total]
+                    "total": total] as [String: Any]
         case "batchFetch":
             let reply = try await claude.json("messages/batches/\(text("id"))")
             guard let link = reply["results_url"] as? String else {
@@ -106,7 +106,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDeleg
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard var top = scenes.first?.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return false }
         while let next = top.presentedViewController { top = next }
-        return await withCheckedContinuation { continuation in
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
             sheet.completionWithItemsHandler = { _, completed, _, _ in
                 continuation.resume(returning: completed)

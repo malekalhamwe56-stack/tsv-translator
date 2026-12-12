@@ -5,12 +5,12 @@ import WebKit
 struct TSVTranslatorApp: App {
     var body: some Scene {
         WindowGroup {
-            WebView().ignoresSafeArea(.container, edges: .bottom)
+            PageView().ignoresSafeArea(.container, edges: .bottom)
         }
     }
 }
 
-struct WebView: UIViewRepresentable {
+struct PageView: UIViewRepresentable {
     func makeCoordinator() -> Bridge { Bridge() }
 
     func makeUIView(context: Context) -> WKWebView {
