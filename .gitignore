@@ -1,0 +1,6 @@
+build/
+*.xcodeproj
+App/Info.plist
+*.p8
+*.tsv
+.DS_Store
