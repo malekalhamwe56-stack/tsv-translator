@@ -10,6 +10,12 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDeleg
     private var exportURL: URL?
     private var exportFile: FileHandle?
     private var results: [Substring] = []
+    private var originalFile: FileHandle?
+
+    override init() {
+        super.init()
+        _ = Runner.shared
+    }
 
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage,
@@ -80,6 +86,33 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply, WKNavigationDeleg
             let from = min(max(body["from"] as? Int ?? 0, 0), results.count)
             let to = min(from + (body["count"] as? Int ?? 0), results.count)
             return results[from..<to].map(String.init)
+        case "origBegin":
+            try originalFile?.close()
+            let url = Runner.originals.appendingPathComponent((text("name") as NSString).lastPathComponent)
+            FileManager.default.createFile(atPath: url.path, contents: nil)
+            originalFile = try FileHandle(forWritingTo: url)
+            return true
+        case "origChunk":
+            if let data = Data(base64Encoded: text("data")) { try originalFile?.write(contentsOf: data) }
+            return true
+        case "origEnd":
+            try originalFile?.close()
+            originalFile = nil
+            return true
+        case "jobStart":
+            let data = try JSONSerialization.data(withJSONObject: body["config"] ?? [:])
+            return Runner.shared.start(try JSONDecoder().decode(Runner.Config.self, from: data))
+        case "jobAdd":
+            try Runner.shared.add(text("items"))
+            return true
+        case "jobRun":
+            Runner.shared.run()
+            return true
+        case "jobStop":
+            Runner.shared.stop()
+            return true
+        case "jobState":
+            return Runner.shared.state()
         case "fileBegin":
             let name = (text("name") as NSString).lastPathComponent
             let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)

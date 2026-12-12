@@ -52,7 +52,70 @@ document.addEventListener('DOMContentLoaded',()=>{
   for(const o of $('quality').options)o.text=names[o.value];
   $('go').closest('section').querySelector('p.note:last-of-type').textContent='الترجمة بتنحسب على مفتاح API تبعك. خلي التطبيق مفتوح وقت الترجمة.';
   $('txt').textContent='حفظ / مشاركة ملف TSV';
-  $('savemsg').textContent='بتطلعلك نافذة المشاركة، اختار «حفظ في الملفات».';
+  $('savemsg').textContent='بينحفظ تلقائياً بتطبيق «الملفات» ← «على الـ iPhone» ← «مترجم TSV».';
+  $('amount').querySelector('option[value="1e9"]').text='كل الباقي';
+  Object.assign(STOP,{background:'وقّف iOS الترجمة بالخلفية. انحفظ اللي خلص، اضغط «ترجم» ليكمّل.',upstream_error:'صار خطأ بالاتصال. انحفظ اللي خلص، اضغط «ترجم» ليكمّل.'});
+
+  // Keep a copy of the picked file in the app, so the app can rebuild it by itself.
+  let origReady=Promise.resolve();
+  $('file').addEventListener('change',e=>{
+    const f=e.target.files[0];if(!f)return;
+    origReady=(async()=>{
+      await call({op:'origBegin',name:f.name});
+      const buf=new Uint8Array(await f.arrayBuffer()),SIZE=786432;
+      for(let i=0;i<buf.length;i+=SIZE){
+        const part=buf.subarray(i,i+SIZE);let s='';
+        for(let k=0;k<part.length;k+=32768)s+=String.fromCharCode.apply(null,part.subarray(k,k+32768));
+        await call({op:'origChunk',data:btoa(s)});
+      }
+      await call({op:'origEnd'});
+    })();
+  },true);
+
+  // Translation runs in the app itself, so it carries on in the background.
+  let counting=0;
+  const recount=()=>{if(counting)return;counting=setTimeout(()=>{counting=0;S.done=S.items.reduce((n,it)=>n+(chosen(it)&&S.tr.has(it.src)),0);showCount()},800)};
+  const busy=on=>{$('go').textContent=on?'وقّف':'ترجم';LOCK.forEach(i=>$(i).disabled=on)};
+  window.__native=m=>{
+    if(m.pairs&&!S.example&&m.scope!==false){
+      for(const[src,ar]of m.pairs)S.tr.set(src,ar);
+      for(const it of S.view.slice(S.page*PER,(S.page+1)*PER))if(S.tr.has(it.src))updateRow(it);
+      recount();
+    }
+    if(m.saved)$('savemsg').textContent=`انحفظ تلقائياً: ${m.saved} (بتطبيق «الملفات» ← «على الـ iPhone» ← «مترجم TSV»)`;
+    if(m.state==='running'){busy(true);call({op:'jobState'}).then(s=>setStatus(`عم يترجم… ${s.done.toLocaleString('en')} من ${s.total.toLocaleString('en')}. فيك تطلع من التطبيق، بيكمّل.`))}
+    else if(m.state){
+      busy(false);
+      call({op:'jobState'}).then(s=>setStatus(m.code?(STOP[m.code]||'صار خطأ.'):m.state==='stopped'?`وقّفت. انترجم ${s.done} وانحفظ.`:`خلصت الدفعة: ${s.done.toLocaleString('en')} جملة، وانحفظ الملف.`));
+    }
+  };
+  const nativeRun=async()=>{
+    if((await call({op:'jobState'})).running){await call({op:'jobStop'});setStatus('عم يوقّف ويحفظ…');return}
+    if(S.example)return setStatus('اختار ملفك أول.');
+    const todo=S.items.filter(it=>chosen(it)&&!S.tr.has(it.src)&&!S.refused.has(it.src)).slice(0,+$('amount').value);
+    if(!todo.length)return setStatus('ما بقي شي لهالاختيار.');
+    busy(true);setStatus('عم يجهّز…');
+    try{
+      await origReady;
+      const tier=$('quality').value,batches=split(todo,{quick:100,default:70,complex:40}[tier]);
+      const cats=[...new Set(S.items.map(it=>it.cat))].filter(c=>isName(c)&&!S.sel.has(c));
+      if(!await call({op:'jobStart',config:{name:S.name,scope:scope(),textCol:S.cText,header:S.header,catCol:S.cCat,skipCats:cats,total:todo.length}}))return setStatus('في ترجمة شغالة.');
+      for(let i=0;i<batches.length;i+=100){
+        const part=batches.slice(i,i+100).map(b=>{const m=b.map(it=>mask(it.src));return{body:JSON.stringify(params(prompt(b,m),tier)),srcs:b.map(it=>it.src),codes:m.map(x=>x.codes)}});
+        await call({op:'jobAdd',items:JSON.stringify(part)});
+      }
+      await call({op:'jobRun'});
+    }catch(e){busy(false);setStatus(STOP[e.code]||('صار خطأ: '+(e.message||e.code)))}
+  };
+  $('go').onclick=nativeRun;
+  const sync=async()=>{
+    const s=await call({op:'jobState'});
+    if(s.saved)$('savemsg').textContent=`آخر حفظ تلقائي: ${s.saved}`;
+    if(!S.example){S.tr=await recall();refresh()}
+    if(s.running){busy(true);setStatus(`عم يترجم بالخلفية… ${s.done.toLocaleString('en')} من ${s.total.toLocaleString('en')}`+(S.example?` (${s.name}). اختار نفس الملف لتشوف السطور.`:''))}
+  };
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
+  sync();
 
   const card=html=>{const s=document.createElement('section');s.className='card';s.innerHTML=html;return s};
   const keyCard=card(`<h2>مفتاح Claude API</h2><input id="key" type="password" autocomplete="off" autocapitalize="off" placeholder="sk-ant-..." aria-label="مفتاح API" style="direction:ltr;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:16px"><button class="btn" id="keysave">حفظ المفتاح</button><p class="note" id="keymsg"></p>`);
@@ -120,6 +183,7 @@ document.addEventListener('DOMContentLoaded',()=>{
         saved+=pairs.length;await call({op:'put',pairs});
       }
       await window.nativeStore.put([['job\x01current',null]]);
+      if(!S.example&&j.scope===scope())await call({op:'jobState'});
       if(!S.example){S.tr=await recall();refresh()}
       await showJob();
       msg(`انخزن ${saved.toLocaleString('en')} جملة.`+(S.example?' اختار الملف لتطلع.':'')+(j.scope!==scope()?' رجّع نفس اللهجة والإعدادات يلي بعتت فيها.':''));

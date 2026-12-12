@@ -23,6 +23,7 @@ struct PageView: UIViewRepresentable {
         }
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
+        Runner.shared.web = web
         web.scrollView.keyboardDismissMode = .interactive
         if let page = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "Web") {
             web.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())

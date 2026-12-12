@@ -62,6 +62,11 @@ struct Claude {
     }
 
     func complete(_ body: Data) async throws -> [String: Any] {
+        let (text, truncated) = try await reply(body)
+        return ["text": text, "truncated": truncated]
+    }
+
+    func reply(_ body: Data) async throws -> (String, Bool) {
         let reply = try await json("messages", body: body)
         let stop = reply["stop_reason"] as? String
         if stop == "refusal" { throw ClaudeError(code: "refused", message: "") }
@@ -69,7 +74,7 @@ struct Claude {
         let text = blocks.filter { $0["type"] as? String == "text" }
             .compactMap { $0["text"] as? String }
             .joined()
-        return ["text": text, "truncated": stop == "max_tokens"]
+        return (text, stop == "max_tokens")
     }
 }
 

@@ -10,6 +10,7 @@ final class Store {
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         sqlite3_open(folder.appendingPathComponent("memory.sqlite").path, &db)
+        sqlite3_busy_timeout(db, 5000)
         sqlite3_exec(db, "PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL)", nil, nil, nil)
     }
 
@@ -38,8 +39,20 @@ final class Store {
         sqlite3_exec(db, "COMMIT", nil, nil, nil)
     }
 
+    /// Every value whose key starts with prefix, keyed without it.
+    func map(prefix: String) -> [String: String] {
+        var out: [String: String] = [:]
+        for row in rows(prefix: prefix) { out[row[0]] = row[1] }
+        return out
+    }
+
     /// JSON array of [key without prefix, value].
     func all(prefix: String) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: rows(prefix: prefix))
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func rows(prefix: String) -> [[String]] {
         var query: OpaquePointer?
         sqlite3_prepare_v2(db, "SELECT k,v FROM kv WHERE k>=? AND k<?", -1, &query, nil)
         defer { sqlite3_finalize(query) }
@@ -52,7 +65,6 @@ final class Store {
             let key = String(String.UnicodeScalarView(String(cString: k).unicodeScalars.dropFirst(skip)))
             rows.append([key, String(cString: v)])
         }
-        let data = try JSONSerialization.data(withJSONObject: rows)
-        return String(decoding: data, as: UTF8.self)
+        return rows
     }
 }
