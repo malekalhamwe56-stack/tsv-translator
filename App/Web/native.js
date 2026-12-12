@@ -109,6 +109,32 @@ document.addEventListener('DOMContentLoaded',()=>{
     }catch(e){busy(false);setStatus(STOP[e.code]||('صار خطأ: '+(e.message||e.code)))}
   };
   $('go').onclick=nativeRun;
+
+  // Start over: forget saved translations of the chosen sections, after backing up the saved file.
+  const reset=document.createElement('button');reset.className='btn';reset.id='reset';reset.textContent='ابدأ الترجمة من جديد';
+  $('go').after(reset);
+  let armed=0;
+  reset.onclick=async()=>{
+    if(S.example)return setStatus('اختار ملفك أول.');
+    if((await call({op:'jobState'})).running)return setStatus('وقّف الترجمة الشغالة أول.');
+    const list=S.items.filter(it=>chosen(it)&&S.tr.has(it.src));
+    if(!list.length)return setStatus('ما في شي مترجم بالأقسام المختارة.');
+    if(!armed){
+      reset.textContent=`متأكد؟ بيمسح ${list.length.toLocaleString('en')} ترجمة. اضغط مرة تانية`;
+      armed=setTimeout(()=>{armed=0;reset.textContent='ابدأ الترجمة من جديد'},5000);
+      return;
+    }
+    clearTimeout(armed);armed=0;reset.disabled=true;reset.textContent='عم يمسح…';
+    try{
+      const copy=await call({op:'backup',name:S.name});
+      const p=scope();
+      for(let i=0;i<list.length;i+=20000)await call({op:'put',pairs:list.slice(i,i+20000).map(it=>[p+it.src,null])});
+      for(const it of list)S.tr.delete(it.src);
+      S.refused=new Set();S.broken=new Set();S.page=0;refresh();
+      setStatus(`انمسحت ${list.length.toLocaleString('en')} ترجمة. اضغط «ترجم» ليبلّش من الأول.`+(copy?` النسخة القديمة محفوظة بـ «الملفات» باسم: ${copy}`:''));
+    }catch(e){setStatus('ما قدرت امسح: '+(e.message||e.code))}
+    finally{reset.disabled=false;reset.textContent='ابدأ الترجمة من جديد'}
+  };
   const sync=async()=>{
     const s=await call({op:'jobState'});
     if(s.saved)$('savemsg').textContent=`آخر حفظ تلقائي: ${s.saved}`;
