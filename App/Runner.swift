@@ -9,7 +9,7 @@ final class Runner {
     static let shared = Runner()
     weak var web: WKWebView?
 
-    struct Config: Codable {
+    struct Config: Codable, Sendable {
         var name: String
         var scope: String
         var textCol: Int
@@ -25,7 +25,7 @@ final class Runner {
         let codes: [[String]]
     }
 
-    static var originals: URL {
+    nonisolated static var originals: URL {
         let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("originals", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
