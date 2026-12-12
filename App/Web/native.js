@@ -83,7 +83,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       recount();
     }
     if(m.saved)$('savemsg').textContent=`انحفظ تلقائياً: ${m.saved} (بتطبيق «الملفات» ← «على الـ iPhone» ← «مترجم TSV»)`;
-    if(m.state==='running'){busy(true);call({op:'jobState'}).then(s=>setStatus(`عم يترجم… ${s.done.toLocaleString('en')} من ${s.total.toLocaleString('en')}. فيك تطلع من التطبيق، بيكمّل.`))}
+    if(m.state==='running'){busy(true);call({op:'jobState'}).then(s=>setStatus(`عم يترجم… ${s.done.toLocaleString('en')} من ${s.total.toLocaleString('en')}. فيك تطلع من التطبيق، بيكمّل.`+(m.note==='limited'?' (حساب الـ API عم يحدّ السرعة، عم يستنى ويكمّل لحاله)':'')))}
     else if(m.state){
       busy(false);
       call({op:'jobState'}).then(s=>setStatus(m.code?(STOP[m.code]||'صار خطأ.'):m.state==='stopped'?`وقّفت. انترجم ${s.done} وانحفظ.`:`خلصت الدفعة: ${s.done.toLocaleString('en')} جملة، وانحفظ الملف.`));

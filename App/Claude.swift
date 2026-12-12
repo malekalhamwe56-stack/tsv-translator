@@ -4,6 +4,7 @@ import Security
 struct ClaudeError: Error {
     let code: String
     let message: String
+    var retryAfter: Double? = nil
 }
 
 struct Claude {
@@ -15,7 +16,7 @@ struct Claude {
         return URLSession(configuration: config)
     }()
 
-    func send(_ path: String, body: Data? = nil) async throws -> Data {
+    func send(_ path: String, body: Data? = nil, retries: Int = 3) async throws -> Data {
         guard let key = Keychain.read() else { throw ClaudeError(code: "no_key", message: "") }
         // The key only ever goes to api.anthropic.com.
         guard let url = URL(string: path.hasPrefix("https://") ? path : base + path),
@@ -36,7 +37,7 @@ struct Claude {
             let http = response as? HTTPURLResponse
             let status = http?.statusCode ?? 0
             if status == 200 { return data }
-            if (status == 429 || status == 529) && attempt < 3 {
+            if (status == 429 || status == 529) && attempt < retries {
                 attempt += 1
                 let wait = Double(http?.value(forHTTPHeaderField: "retry-after") ?? "") ?? Double(attempt * 10)
                 try await Task.sleep(nanoseconds: UInt64(min(wait, 60) * 1_000_000_000))
@@ -49,12 +50,13 @@ struct Claude {
             else if status == 429 || status == 529 { code = "rate_limited" }
             else if message.contains("credit balance") { code = "billing" }
             else { code = "upstream_error" }
-            throw ClaudeError(code: code, message: message)
+            let after = Double(http?.value(forHTTPHeaderField: "retry-after") ?? "")
+            throw ClaudeError(code: code, message: message, retryAfter: after)
         }
     }
 
-    func json(_ path: String, body: Data? = nil) async throws -> [String: Any] {
-        let data = try await send(path, body: body)
+    func json(_ path: String, body: Data? = nil, retries: Int = 3) async throws -> [String: Any] {
+        let data = try await send(path, body: body, retries: retries)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw ClaudeError(code: "upstream_error", message: "bad reply")
         }
@@ -66,8 +68,8 @@ struct Claude {
         return ["text": text, "truncated": truncated]
     }
 
-    func reply(_ body: Data) async throws -> (String, Bool) {
-        let reply = try await json("messages", body: body)
+    func reply(_ body: Data, retries: Int = 3) async throws -> (String, Bool) {
+        let reply = try await json("messages", body: body, retries: retries)
         let stop = reply["stop_reason"] as? String
         if stop == "refusal" { throw ClaudeError(code: "refused", message: "") }
         let blocks = reply["content"] as? [[String: Any]] ?? []

@@ -39,6 +39,11 @@ final class Runner {
     private var next = 0
     private var done = 0
     private var fails = 0
+    private var retry: [Item] = []
+    private var target = 6
+    private var streak = 0
+    private var limited = 0
+    private static let maxWorkers = 6
     private(set) var running = false
     private var stopping = false
     private var fatal: String?
@@ -77,6 +82,10 @@ final class Runner {
         next = 0
         done = 0
         fails = 0
+        retry = []
+        target = Runner.maxWorkers
+        streak = 0
+        limited = 0
         fatal = nil
         stopping = false
         return true
@@ -90,7 +99,7 @@ final class Runner {
         guard !running, config != nil, !items.isEmpty else { return }
         running = true
         beginBackground()
-        workers = (0..<2).map { _ in Task { await self.work() } }
+        workers = (0..<Runner.maxWorkers).map { index in Task { await self.work(index) } }
         let all = workers
         Task {
             for worker in all { await worker.value }
@@ -112,26 +121,53 @@ final class Runner {
         return out
     }
 
-    private func work() async {
-        while running, !stopping, fatal == nil, next < items.count {
-            let item = items[next]
-            next += 1
+    private func take() -> Item? {
+        if let item = retry.popLast() { return item }
+        guard next < items.count else { return nil }
+        next += 1
+        return items[next - 1]
+    }
+
+    /// Up to six requests at once; fewer while the API account is being rate limited.
+    private func work(_ index: Int) async {
+        while !stopping, fatal == nil {
+            if index >= target {
+                if next >= items.count && retry.isEmpty { return }
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                continue
+            }
+            guard let item = take() else { return }
             do {
-                let (text, truncated) = try await claude.reply(Data(item.body.utf8))
+                let (text, truncated) = try await claude.reply(Data(item.body.utf8), retries: 0)
                 apply(text, truncated: truncated, item: item)
                 fails = 0
+                limited = 0
+                streak += 1
+                if streak >= 8 && target < Runner.maxWorkers { target += 1; streak = 0 }
             } catch let error as ClaudeError {
                 switch error.code {
                 case "refused": continue
-                case "no_key", "not_granted", "billing", "rate_limited": fatal = error.code
+                case "rate_limited":
+                    retry.append(item)
+                    streak = 0
+                    limited += 1
+                    if target > 1 { target -= 1 }
+                    if limited >= 30 { fatal = "rate_limited"; return }
+                    post(["state": "running", "note": "limited"])
+                    let wait = min(max(error.retryAfter ?? 15, 2), 60)
+                    try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                case "no_key", "not_granted", "billing": fatal = error.code
                 default:
+                    retry.insert(item, at: 0)
                     fails += 1
-                    if fails >= 3 { fatal = "upstream_error" }
+                    if fails >= 4 { fatal = "upstream_error" }
+                    try? await Task.sleep(nanoseconds: 3_000_000_000)
                 }
             } catch {
                 if Task.isCancelled || stopping { return }
+                retry.insert(item, at: 0)
                 fails += 1
-                if fails >= 3 { fatal = "upstream_error" }
+                if fails >= 4 { fatal = "upstream_error" }
             }
         }
     }
