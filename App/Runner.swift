@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import BackgroundTasks
+import Translation
 
 /// Runs a translation job natively, so it keeps going when the app is in the
 /// background, and writes the translated file to Files automatically.
@@ -17,10 +18,12 @@ final class Runner {
         var catCol: Int
         var skipCats: [String]
         var total: Int
+        var mode: String?
     }
 
     private struct Item: Decodable {
-        let body: String
+        let body: String?
+        let texts: [String]?
         let srcs: [String]
         let codes: [[String]]
     }
@@ -99,6 +102,16 @@ final class Runner {
         guard !running, config != nil, !items.isEmpty else { return }
         running = true
         beginBackground()
+        if config?.mode == "apple" {
+            if #available(iOS 18.0, *) {
+                AppleTranslator.shared.start()
+                post(["state": "running"])
+            } else {
+                fatal = "apple_old"
+                finish()
+            }
+            return
+        }
         workers = (0..<Runner.maxWorkers).map { index in Task { await self.work(index) } }
         let all = workers
         Task {
@@ -139,7 +152,8 @@ final class Runner {
             guard let item = take() else { return }
             do {
                 let seen = Seen()
-                _ = try await claude.stream(Data(item.body.utf8)) { line in
+                guard let body = item.body else { continue }
+                _ = try await claude.stream(Data(body.utf8)) { line in
                     Runner.shared.apply(line, item: item, seen: seen)
                 }
                 flush()
@@ -190,8 +204,13 @@ final class Runner {
             .replacingOccurrences(of: "\t", with: " ")
         guard !raw.isEmpty, let ar = Runner.unmask(raw, item.codes[n - 1]) else { return }
         seen.numbers.insert(n)
-        pendingStore.append([config.scope + item.srcs[n - 1], ar])
-        pendingShown.append([item.srcs[n - 1], ar])
+        record(item.srcs[n - 1], ar)
+    }
+
+    private func record(_ src: String, _ ar: String) {
+        guard let config else { return }
+        pendingStore.append([config.scope + src, ar])
+        pendingShown.append([src, ar])
         done += 1
         generation += 1
         updateContinued()
@@ -207,6 +226,78 @@ final class Runner {
         pendingStore = []
         pendingShown = []
         if Date().timeIntervalSince(lastExport) > 180 { save() }
+    }
+
+    // MARK: - Apple's on-device translator
+
+    /// Called from SwiftUI's translationTask with a live session.
+    @available(iOS 18.0, *)
+    func appleWork(_ session: TranslationSession) async {
+        guard running, config?.mode == "apple" else { return }
+        while !stopping, fatal == nil, let item = take() {
+            guard let texts = item.texts else { continue }
+            var requests: [TranslationSession.Request] = []
+            var plans: [[(String, Bool)]] = []
+            for (k, text) in texts.enumerated() {
+                let parts = Runner.appleParts(text, item.codes[k])
+                for (j, part) in parts.enumerated() where part.1 {
+                    let core = part.0.trimmingCharacters(in: .whitespacesAndNewlines)
+                    requests.append(TranslationSession.Request(sourceText: core, clientIdentifier: "\(k).\(j)"))
+                }
+                plans.append(parts)
+            }
+            do {
+                var out: [String: String] = [:]
+                for response in try await session.translations(from: requests) {
+                    if let id = response.clientIdentifier { out[id] = response.targetText }
+                }
+                for (k, parts) in plans.enumerated() {
+                    var result = ""
+                    var complete = true
+                    for (j, part) in parts.enumerated() {
+                        guard part.1 else { result += part.0; continue }
+                        guard let target = out["\(k).\(j)"] else { complete = false; break }
+                        let lead = part.0.prefix { $0.isWhitespace }
+                        let trail = String(part.0.reversed().prefix { $0.isWhitespace }.reversed())
+                        result += lead + target + trail
+                    }
+                    if complete { record(item.srcs[k], result) }
+                }
+                flush()
+            } catch {
+                if stopping { break }
+                if UIApplication.shared.applicationState != .active {
+                    // iOS paused Apple's translator; carry on once the app is open again.
+                    retry.append(item)
+                    post(["state": "running", "note": "apple_wait"])
+                    while UIApplication.shared.applicationState != .active && !stopping {
+                        try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    }
+                    continue
+                }
+                fatal = "apple"
+            }
+        }
+        finish()
+    }
+
+    /// Splits masked text into plain pieces (to translate) and game codes (kept as they are).
+    static func appleParts(_ masked: String, _ codes: [String]) -> [(String, Bool)] {
+        let ns = masked as NSString
+        var parts: [(String, Bool)] = []
+        var last = 0
+        func text(_ s: String) {
+            guard !s.isEmpty else { return }
+            parts.append((s, s.range(of: "[A-Za-z]", options: .regularExpression) != nil))
+        }
+        for match in marker.matches(in: masked, range: NSRange(location: 0, length: ns.length)) {
+            text(ns.substring(with: NSRange(location: last, length: match.range.location - last)))
+            let k = Int(ns.substring(with: match.range(at: 1))) ?? 0
+            parts.append((k >= 1 && k <= codes.count ? codes[k - 1] : ns.substring(with: match.range), false))
+            last = match.range.location + match.range.length
+        }
+        text(ns.substring(from: last))
+        return parts
     }
 
     private func finish() {

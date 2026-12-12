@@ -61,7 +61,7 @@ select,#info,#q{width:100%;background:var(--bg);border:1px solid var(--line);bor
 <label>اللهجة<select id="dialect"></select></label>
 <label>المسبّات والسوقي<select id="rude"><option value="full">متل الأصل تماماً</option><option value="mild">مخففة</option></select></label>
 <label>الأسماء<select id="names"><option value="en">تضل بالإنجليزي</option><option value="ar">مكتوبة بالعربي</option></select></label>
-<label>السرعة والجودة<select id="quality"><option value="quick">الأسرع</option><option value="default" selected>متوازن</option><option value="complex">أعلى جودة (أبطأ)</option></select></label>
+<label>السرعة والجودة<select id="quality"><option value="quick">الأسرع</option><option value="default" selected>متوازن</option><option value="complex">أعلى جودة (أبطأ)</option><option value="apple">مترجم Apple (مجاني، فصحى)</option></select></label>
 <label>أصوات متل [laughs]<select id="cues"><option value="tr">ترجمها [ضحك]</option><option value="keep">خليها إنجليزي</option></select></label>
 <label>عمود النص<select id="col"></select></label>
 </div>
@@ -133,7 +133,7 @@ function unmask(t,codes){
 const sameCodes=(a,b)=>(a.match(CODE_RE)||[]).sort().join('\x01')===(b.match(CODE_RE)||[]).sort().join('\x01');
 
 /* ---- memory on this device ---- */
-const scope=()=>$('dialect').value+'|'+$('rude').value+'|'+$('names').value+'\x01';
+const scope=()=>$('quality').value==='apple'?'apple|'+$('cues').value+'\x01':$('dialect').value+'|'+$('rude').value+'|'+$('names').value+'\x01';
 const store=window.nativeStore;
 let pending=[];
 function remember(src,ar,p=scope()){if(S.example)return;if(!pending.length)queueMicrotask(flush);pending.push([p+src,ar])}
@@ -292,7 +292,7 @@ async function doBatch(sample,batch,signal,tier,job){
   }
 }
 const STOP={rate_limited:'وصلت لحد الاستخدام. استنى وارجع اضغط «ترجم» ليكمّل من مطرح ما وقف.',not_granted:'ما انعطى إذن استعمال Claude. سكّر الصفحة وافتحها ووافق على الإذن.',session_expired:'انتهت الجلسة، سجّل دخول من جديد.',sampling_disabled:'استعمال Claude مو متاح بحسابك.',not_declared:'الترجمة مو مفعلة بهالنسخة من الصفحة.',capability_disabled:'الترجمة مو متاحة هون. افتح الصفحة من تطبيق Claude.',capability_removed:'الترجمة مو متاحة هون. حدّث التطبيق.'};
-const LOCK=['dialect','rude','names','col','file'];
+const LOCK=['dialect','rude','names','col','file','quality','cues'];
 function split(todo,max){
   const out=[];let b=[],len=0;
   for(const it of todo){if(b.length&&(b.length>=max||len+it.src.length>6000||it.cat!==b[0].cat)){out.push(b);b=[];len=0}b.push(it);len+=it.src.length}
@@ -379,6 +379,9 @@ const PREFS=['dialect','rude','names','quality','cues','amount','info'];
 try{const p=JSON.parse(localStorage.getItem('tsvtr-prefs'))||{};for(const k of PREFS)if(p[k])$(k).value=p[k];if(p.uimsa===false)$('uimsa').checked=false}catch(e){}
 const prefs=()=>{try{const p={uimsa:$('uimsa').checked};for(const k of PREFS)p[k]=$(k).value;localStorage.setItem('tsvtr-prefs',JSON.stringify(p))}catch(e){}};
 for(const k of [...PREFS,'uimsa'])$(k).addEventListener('change',prefs);
+let lastApple=$('quality').value==='apple';
+$('quality').addEventListener('change',async()=>{const a=$('quality').value==='apple';if(a===lastApple||S.example){lastApple=a;return}lastApple=a;S.tr=await recall();S.refused=new Set();S.broken=new Set();refresh()});
+$('cues').addEventListener('change',async()=>{if(S.example||$('quality').value!=='apple')return;S.tr=await recall();refresh()});
 for(const k of ['dialect','rude','names'])$(k).addEventListener('change',async()=>{if(S.example)return;S.tr=await recall();S.refused=new Set();S.broken=new Set();refresh()});
 $('group').onchange=()=>{S.page=0;refresh()};
 $('col').onchange=async e=>{S.cText=+e.target.value;buildIndex();fillChoices();$('col').value=S.cText;S.tr=await recall();S.page=0;refresh()};

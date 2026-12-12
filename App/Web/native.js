@@ -48,13 +48,13 @@ document.addEventListener('DOMContentLoaded',()=>{
     rate_limited:'وصلت لحد الطلبات بحساب الـ API. استنى شوي واضغط «ترجم».',
     billing:'رصيد الـ API خلصان. عبّي رصيد من console.anthropic.com.'
   });
-  const names={quick:'الأسرع والأرخص (Haiku)',default:'متوازن (Sonnet)',complex:'أعلى جودة (Opus، الأغلى)'};
-  for(const o of $('quality').options)o.text=names[o.value];
+  const names={apple:'مترجم Apple (مجاني، بلا نت، فصحى)',quick:'الأسرع والأرخص (Haiku)',default:'متوازن (Sonnet)',complex:'أعلى جودة (Opus، الأغلى)'};
+  for(const o of $('quality').options)if(names[o.value])o.text=names[o.value];
   $('go').closest('section').querySelector('p.note:last-of-type').textContent='الترجمة بتنحسب على مفتاح API تبعك. خلي التطبيق مفتوح وقت الترجمة.';
   $('txt').textContent='حفظ / مشاركة ملف TSV';
   $('savemsg').textContent='بينحفظ تلقائياً بتطبيق «الملفات» ← «على الـ iPhone» ← «مترجم TSV».';
   $('amount').querySelector('option[value="1e9"]').text='كل الباقي';
-  Object.assign(STOP,{background:'وقّف iOS الترجمة بالخلفية. انحفظ اللي خلص، اضغط «ترجم» ليكمّل.',upstream_error:'صار خطأ بالاتصال. انحفظ اللي خلص، اضغط «ترجم» ليكمّل.'});
+  Object.assign(STOP,{apple:'مترجم Apple ما اشتغل. تأكد إنك نزّلت لغة العربي والإنجليزي (الإعدادات ← التطبيقات ← الترجمة ← اللغات).',apple_old:'مترجم Apple بده iOS 18 أو أحدث.',background:'وقّف iOS الترجمة بالخلفية. انحفظ اللي خلص، اضغط «ترجم» ليكمّل.',upstream_error:'صار خطأ بالاتصال. انحفظ اللي خلص، اضغط «ترجم» ليكمّل.'});
 
   // Keep a copy of the picked file in the app, so the app can rebuild it by itself.
   let origReady=Promise.resolve();
@@ -82,9 +82,10 @@ document.addEventListener('DOMContentLoaded',()=>{
       for(const it of S.view.slice(S.page*PER,(S.page+1)*PER))if(S.tr.has(it.src))updateRow(it);
       recount();
     }
+    if(m.note==='apple_wait')setStatus('مترجم Apple بيشتغل والتطبيق مفتوح بس. ارجع عالتطبيق وبيكمّل لحاله.');
     if(m.note==='bg_failed')setStatus('iOS ما سمح بالترجمة بالخلفية هالمرة. خلي التطبيق مفتوح، أو استعمل «ترجمة الملف كله بالخلفية».');
     if(m.saved)$('savemsg').textContent=`انحفظ تلقائياً: ${m.saved} (بتطبيق «الملفات» ← «على الـ iPhone» ← «مترجم TSV»)`;
-    if(m.state==='running'){busy(true);call({op:'jobState'}).then(s=>setStatus(`عم يترجم… ${s.done.toLocaleString('en')} من ${s.total.toLocaleString('en')}. فيك تطلع من التطبيق، بيكمّل.`+(m.note==='limited'?' (حساب الـ API عم يحدّ السرعة، عم يستنى ويكمّل لحاله)':'')))}
+    if(m.state==='running'){busy(true);call({op:'jobState'}).then(s=>setStatus(`عم يترجم… ${s.done.toLocaleString('en')} من ${s.total.toLocaleString('en')}. فيك تطلع من التطبيق، بيكمّل.`+($('quality').value==='apple'?' (مترجم Apple بيوقف إذا طلعت، وبيكمّل لما ترجع)':'')+(m.note==='limited'?' (حساب الـ API عم يحدّ السرعة، عم يستنى ويكمّل لحاله)':'')))}
     else if(m.state){
       busy(false);
       call({op:'jobState'}).then(s=>setStatus(m.code?(STOP[m.code]||'صار خطأ.'):m.state==='stopped'?`وقّفت. انترجم ${s.done} وانحفظ.`:`خلصت الدفعة: ${s.done.toLocaleString('en')} جملة، وانحفظ الملف.`));
@@ -98,11 +99,11 @@ document.addEventListener('DOMContentLoaded',()=>{
     busy(true);setStatus('عم يجهّز…');
     try{
       await origReady;
-      const tier=$('quality').value,batches=split(todo,{quick:100,default:70,complex:40}[tier]);
+      const tier=$('quality').value,apple=tier==='apple',batches=split(todo,{quick:100,default:70,complex:40,apple:200}[tier]);
       const cats=[...new Set(S.items.map(it=>it.cat))].filter(c=>isName(c)&&!S.sel.has(c));
-      if(!await call({op:'jobStart',config:{name:S.name,scope:scope(),textCol:S.cText,header:S.header,catCol:S.cCat,skipCats:cats,total:todo.length}}))return setStatus('في ترجمة شغالة.');
+      if(!await call({op:'jobStart',config:{name:S.name,scope:scope(),textCol:S.cText,header:S.header,catCol:S.cCat,skipCats:cats,total:todo.length,mode:apple?'apple':'claude'}}))return setStatus('في ترجمة شغالة.');
       for(let i=0;i<batches.length;i+=100){
-        const part=batches.slice(i,i+100).map(b=>{const m=b.map(it=>mask(it.src));return{body:JSON.stringify(params(prompt(b,m),tier)),srcs:b.map(it=>it.src),codes:m.map(x=>x.codes)}});
+        const part=batches.slice(i,i+100).map(b=>{const m=b.map(it=>mask(it.src));return apple?{texts:m.map(x=>x.text),srcs:b.map(it=>it.src),codes:m.map(x=>x.codes)}:{body:JSON.stringify(params(prompt(b,m),tier)),srcs:b.map(it=>it.src),codes:m.map(x=>x.codes)}});
         await call({op:'jobAdd',items:JSON.stringify(part)});
       }
       await call({op:'jobRun'});
@@ -135,6 +136,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   $('bprice').onclick=()=>{
     plan=null;$('bsend').hidden=true;
     if(S.example)return msg('اختار ملفك أول.');
+    if($('quality').value==='apple')return msg('هالخيار لـ Claude بس. مترجم Apple مجاني: اضغط «ترجم» فوق.');
     const tier=$('quality').value,max={quick:100,default:70,complex:40}[tier];
     const todo=S.items.filter(it=>chosen(it)&&!S.tr.has(it.src));
     if(!todo.length)return msg('ما بقي شي لهالاختيار.');

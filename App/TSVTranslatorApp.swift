@@ -5,7 +5,11 @@ import WebKit
 struct TSVTranslatorApp: App {
     var body: some Scene {
         WindowGroup {
-            PageView().ignoresSafeArea(.container, edges: .bottom)
+            if #available(iOS 18.0, *) {
+                AppleHost()
+            } else {
+                PageView().ignoresSafeArea(.container, edges: .bottom)
+            }
         }
     }
 }
