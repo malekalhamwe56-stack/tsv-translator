@@ -90,12 +90,26 @@ select,#info,#q{width:100%;background:var(--bg);border:1px solid var(--line);bor
 .src{direction:ltr;text-align:left;white-space:pre-wrap;overflow-wrap:anywhere}
 .row textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;resize:vertical;font-size:16px}
 .flag{background:var(--warnbg);color:var(--warn);border-radius:6px;padding:2px 8px;font-size:.82rem}
-.pager{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.pager{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.pager .btn{padding:10px 12px}
+.nav{display:flex;flex-direction:column;gap:8px;position:sticky;top:0;z-index:2;background:var(--card);padding:8px 0;border-bottom:1px solid var(--line)}
+.nav .grid{grid-template-columns:1fr 1fr}
+.jump{display:flex;align-items:center;gap:8px;direction:ltr}
+.jump input[type=number]{width:96px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:16px;text-align:center}
+.jump input[type=range]{flex:1;min-width:0;accent-color:var(--accent);height:32px}
+#pg{white-space:nowrap;color:var(--mute);font-variant-numeric:tabular-nums}
 </style>
 <h2>المراجعة <span class="note" id="tag"></span></h2>
+<div class="nav">
 <input id="q" type="search" placeholder="دوّر على Id أو جملة إنجليزية" aria-label="بحث">
+<div class="grid">
+<label>اعرض<select id="show"><option value="all">الكل</option><option value="todo">لسا ما انترجم</option><option value="done">المترجم بس</option><option value="flag">بده مراجعة</option></select></label>
+<label>بالصفحة<select id="per"><option>20</option><option selected>50</option><option>100</option><option>200</option></select></label>
+</div>
+<div class="jump"><input id="pgin" type="number" inputmode="numeric" min="1" aria-label="رقم الصفحة"><span id="pg"></span><input id="slider" type="range" min="1" value="1" aria-label="التنقل بين الصفحات"></div>
+</div>
 <div id="list"></div>
-<div class="pager"><button class="btn" id="prev">السابق</button><span id="pg"></span><button class="btn" id="next">التالي</button></div>
+<div class="pager"><button class="btn" id="first" aria-label="أول صفحة">«</button><button class="btn" id="prev">السابق</button><button class="btn" id="next">التالي</button><button class="btn" id="last" aria-label="آخر صفحة">»</button></div>
 </section>
 
 <section class="card">
@@ -114,7 +128,7 @@ select,#info,#q{width:100%;background:var(--bg);border:1px solid var(--line);bor
 const $=id=>document.getElementById(id);
 const DIALECTS={sham:['شامي (عام)','Levantine Arabic (Shami), as people really speak it in Levant cities'],sy:['سوري','Syrian (Damascene) Arabic'],lb:['لبناني','Lebanese Arabic'],ps:['فلسطيني','Palestinian Arabic'],jo:['أردني','Jordanian Arabic'],eg:['مصري','Egyptian (Cairene) Arabic'],gulf:['خليجي','Gulf (Khaleeji) Arabic'],sa:['سعودي','Saudi Arabic'],iq:['عراقي','Iraqi (Baghdadi) Arabic'],ma:['مغربي','Moroccan Darija in Arabic script'],msa:['فصحى','Modern Standard Arabic']};
 const CATS={dialogue:'الحوارات',ui:'القوائم والواجهة',social:'السوشال والمقالات',speaker_name:'أسماء المتحدثين'};
-const PER=20;
+let PER=50;
 const CODES='~[^~\\s]*~|<[^<>\\n]*>|\\\\[\\\\ntrNh]|%(?:\\d+\\$)?[sdif]|\\{[A-Za-z0-9_]*\\}|#[A-Za-z_]\\w*|@[A-Za-z_]\\w*';
 const CODE_RE=new RegExp(CODES,'g'),CUE_RE=new RegExp(CODES+'|\\[[^\\[\\]\\n]*\\]','g');
 const S={lines:[],header:false,H:[],cText:0,cId:-1,cCat:-1,cGroup:-1,items:[],view:[],sel:new Set(),tr:new Map(),refused:new Set(),broken:new Set(),name:'',eol:'\n',trailing:true,bom:false,enc:'utf-8',page:0,example:true,rowCount:0,done:0,total:0,ctl:null};
@@ -215,7 +229,12 @@ function showCount(){
 function refresh(){
   const all=S.items.filter(chosen);S.total=all.length;S.done=0;for(const it of all)if(S.tr.has(it.src))S.done++;
   const q=$('q').value.trim().toLowerCase();
-  S.view=q?all.filter(it=>it.src.toLowerCase().includes(q)||idOf(it.row).toLowerCase().includes(q)):all;
+  let view=q?all.filter(it=>it.src.toLowerCase().includes(q)||idOf(it.row).toLowerCase().includes(q)):all;
+  const show=$('show').value;
+  if(show==='done')view=view.filter(it=>S.tr.has(it.src));
+  else if(show==='todo')view=view.filter(it=>!S.tr.has(it.src));
+  else if(show==='flag')view=view.filter(it=>problem(it.src));
+  S.view=view;
   showCount();render();
 }
 const problem=src=>{const t=S.tr.get(src);if(t==null)return S.refused.has(src)?'Claude رفض هالجملة، ضلت إنجليزي':S.broken.has(src)?'الرموز ما ضبطت، ضلت إنجليزي. «ترجم» بيجرّبها مرة تانية':'';return sameCodes(src,t)?'':'الرموز بالترجمة مختلفة عن الأصل'};
@@ -233,7 +252,9 @@ function render(){
     row.append(meta,el('div','src',it.src),ta);box.append(row);flag(row,it.src);fit(ta);
   }
   if(!S.view.length)box.append(el('p','note','ما في سطور لعرضها.'));
-  $('pg').textContent=`${S.page+1} / ${pages}`;$('prev').disabled=S.page===0;$('next').disabled=S.page>=pages-1;
+  $('pg').textContent=`/ ${pages.toLocaleString('en')}`;
+  $('pgin').value=S.page+1;$('pgin').max=pages;$('slider').max=pages;$('slider').value=S.page+1;
+  $('first').disabled=S.page===0;$('last').disabled=S.page>=pages-1;$('prev').disabled=S.page===0;$('next').disabled=S.page>=pages-1;
 }
 function updateRow(it){
   const row=document.querySelector(`.row[data-row="${it.row}"]`);if(!row)return;
@@ -391,8 +412,17 @@ $('file').onchange=async e=>{
   if(!d.text.trim()){$('info-file').textContent='الملف فاضي.';return}
   await load(d.text,f.name,d);
 };
-$('prev').onclick=()=>{S.page--;render()};
-$('next').onclick=()=>{S.page++;render()};
+const go=(n,top)=>{S.page=n;render();if(top)document.querySelector('.nav').scrollIntoView({block:'start'})};
+$('prev').onclick=()=>go(S.page-1,true);
+$('next').onclick=()=>go(S.page+1,true);
+$('first').onclick=()=>go(0,true);
+$('last').onclick=()=>go(1e9,true);
+$('pgin').onchange=()=>{const n=parseInt($('pgin').value,10);if(n>0)go(n-1)};
+$('pgin').onkeydown=e=>{if(e.key==='Enter')$('pgin').blur()};
+$('slider').oninput=()=>{$('pgin').value=$('slider').value};
+$('slider').onchange=()=>go(+$('slider').value-1);
+$('show').onchange=()=>{S.page=0;refresh()};
+$('per').onchange=()=>{const first=S.page*PER;PER=+$('per').value;S.page=Math.floor(first/PER);render()};
 $('go').onclick=run;
 $('zip').onclick=()=>save('zip');
 $('txt').onclick=()=>save('txt');
